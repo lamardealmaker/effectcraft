@@ -117,6 +117,9 @@ impl Image {
     /// Bilinear sample at continuous pixel coordinates (pixel centres at +0.5); transparent outside.
     #[inline]
     pub fn sample_bilinear(&self, x: f64, y: f64) -> Px {
+        if !x.is_finite() || !y.is_finite() {
+            return [0.0; 4];
+        }
         let fx = x - 0.5;
         let fy = y - 0.5;
         let x0 = fx.floor();
@@ -125,9 +128,9 @@ impl Image {
         let ty = (fy - y0) as f32;
         let (x0, y0) = (x0 as i64, y0 as i64);
         let a = self.get(x0, y0);
-        let b = self.get(x0 + 1, y0);
-        let c = self.get(x0, y0 + 1);
-        let d = self.get(x0 + 1, y0 + 1);
+        let b = self.get(x0.saturating_add(1), y0);
+        let c = self.get(x0, y0.saturating_add(1));
+        let d = self.get(x0.saturating_add(1), y0.saturating_add(1));
         let mut o = [0.0; 4];
         for i in 0..4 {
             let top = a[i] + (b[i] - a[i]) * tx;
@@ -183,10 +186,18 @@ impl Image {
                 }
             }
         }
-        // Keep premultiplied invariants after ringing.
-        o[3] = o[3].max(0.0);
-        for c in 0..3 {
-            o[c] = o[c].max(0.0);
+        // Ringing can push coverage above 1 at a hard edge (body and ring shares resampled
+        // apart would then cover more than the pixel). Scale the whole pixel back to full
+        // coverage, keeping its straight colour (which may legitimately exceed alpha in HDR);
+        // negative ringing clamps to zero as before.
+        if o[3] > 1.0 {
+            let k = 1.0 / o[3];
+            for c in o.iter_mut() {
+                *c *= k;
+            }
+        }
+        for c in o.iter_mut() {
+            *c = c.max(0.0);
         }
         o
     }
